@@ -45,14 +45,19 @@ def judge_start_ikb(is_admin: bool, account: bool) -> InlineKeyboardMarkup:
 
     keyword = ikb(lines)
 
-    if _open.checkin and config_api.webapp_url and config_api.webapp_url.strip():
+    if _open.checkin:
         try:
-            checkin_url = config_api.webapp_url.rstrip('/') + "/checkin/web"
+            today_str = datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d')
+            webapp_url = (config_api.webapp_url or "").strip()
+            checkin_url = webapp_url.rstrip('/') + "/checkin/web" if webapp_url else ""
             for row in keyword.inline_keyboard:
                 for btn in row:
                     if btn.callback_data == "checkin":
-                        btn.callback_data = None
-                        btn.web_app = WebAppInfo(url=checkin_url)
+                        if webapp_url:
+                            btn.callback_data = None
+                            btn.web_app = WebAppInfo(url=checkin_url)
+                        else:
+                            btn.callback_data = f"checkin:{today_str}"
         except Exception:
             pass
 

@@ -4,7 +4,7 @@ from datetime import datetime, timezone, timedelta
 
 from pyrogram import filters
 
-from bot import bot, _open, sakura_b
+from bot import bot, _open, sakura_b, api as config_api
 from bot.func_helper.filters import user_in_group_on_filter
 from bot.func_helper.msg_utils import callAnswer, sendMessage, deleteMessage
 from bot.sql_helper.sql_emby import sql_get_emby, sql_update_emby, Emby
@@ -12,7 +12,11 @@ from bot.sql_helper.sql_emby import sql_get_emby, sql_update_emby, Emby
 
 @bot.on_callback_query(filters.regex('checkin') & user_in_group_on_filter)
 async def user_in_checkin(_, call):
-    now = datetime.now(timezone(timedelta(hours=8)))
+    if config_api.webapp_url and config_api.webapp_url.strip():
+        await callAnswer(call, '📅 这个签到按钮已过期，请重新打开菜单签到。', True)
+        return
+
+    now = datetime.now(timezone(timedelta(hours=8))).replace(tzinfo=None)
     today = now.strftime("%Y-%m-%d")
     if ':' not in call.data:
         await callAnswer(call, '📅 这个签到按钮已过期，请重新打开菜单签到。', True)

@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>每日签到</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onloadTurnstileCallback" async defer></script>
     {% if recaptcha_v3_site_key %}
     <script src="https://www.google.com/recaptcha/api.js?render={{ recaptcha_v3_site_key }}" async defer></script>
     {% endif %}
@@ -250,43 +250,13 @@
 
     <script>
         let tg = window.Telegram.WebApp;
-        let userId = null;
         let turnstileWidgetId = null;
-        let pageLoadTime = Date.now();
+        let checkinTicket = '{{ checkin_ticket }}';
         let recaptchaSiteKey = '{{ recaptcha_v3_site_key }}';
         let isRecaptchaEnabled = recaptchaSiteKey && recaptchaSiteKey.trim() !== '';
 
         let requestAttempts = 0;
         const maxAttempts = 1;
-
-        function generateNonce() {
-            return Math.random().toString(36).substring(2, 15) +
-                   Math.random().toString(36).substring(2, 15);
-        }
-
-        const userBehavior = {
-            interactions: 0,
-            startTime: Date.now()
-        };
-
-        function analyzeUserBehavior() {
-            const now = Date.now();
-            const sessionDuration = now - userBehavior.startTime;
-
-            if (sessionDuration < 1000) { 
-                return false;
-            }
-
-            if (userBehavior.interactions < 1) {
-                return false;
-            }
-
-            return true;
-        }
-
-        function recordInteraction() {
-            userBehavior.interactions++;
-        }
 
         tg.expand();
 
@@ -301,9 +271,9 @@
 
         tg.onEvent('themeChanged', function() {
             applyTheme();
-            if (turnstileWidgetId !== null) {
-                turnstile.reset(turnstileWidgetId);
+            if (turnstileWidgetId !== null && typeof turnstile !== 'undefined') {
                 turnstile.remove(turnstileWidgetId);
+                turnstileWidgetId = null;
                 onTurnstileLoad();
             }
         });
@@ -312,22 +282,14 @@
             const info = { user_id: null, chat_id: null, message_id: null };
 
             try {
-                if (tg.initDataUnsafe && tg.initDataUnsafe.user) {
+                if (tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initData) {
                     info.user_id = tg.initDataUnsafe.user.id.toString();
-                    console.log('获取用户ID:', info.user_id);
                 }
             } catch (error) {
                 console.error('获取用户信息失败:', error);
             }
 
             const urlParams = new URLSearchParams(window.location.search);
-            if (!info.user_id) {
-                const urlUserId = urlParams.get('user_id');
-                if (urlUserId) {
-                    info.user_id = urlUserId;
-                }
-            }
-
             info.chat_id = urlParams.get('chat_id');
             info.message_id = urlParams.get('message_id');
 
@@ -339,10 +301,16 @@
         }
 
         function onTurnstileLoad() {
+            if (turnstileWidgetId !== null || typeof turnstile === 'undefined') {
+                return;
+            }
             const isDark = tg.colorScheme === 'dark';
+            const uid = (tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user.id.toString() : '';
             turnstileWidgetId = turnstile.render('#turnstile-container', {
                 sitekey: '{{ turnstile_site_key }}',
                 theme: isDark ? 'dark' : 'light',
+                action: 'checkin',
+                cdata: uid,
                 callback: function(token) {
                     const checkinBtn = document.getElementById('checkinBtn');
                     checkinBtn.disabled = false;
@@ -350,16 +318,20 @@
 
                     const networkTip = document.querySelector('.network-tip');
                     if (networkTip) {
-                        networkTip.style.display = 'none'; 
+                        networkTip.style.display = 'none';
                     }
-
-                    recordInteraction();
+                },
+                'expired-callback': function() {
+                    const checkinBtn = document.getElementById('checkinBtn');
+                    checkinBtn.disabled = true;
+                    checkinBtn.textContent = '请先完成人机验证';
                 },
                 'error-callback': function() {
                     showError('人机验证失败，请刷新页面重试');
                 }
             });
         }
+        window.onloadTurnstileCallback = onTurnstileLoad;
 
         async function getRecaptchaToken() {
             if (!isRecaptchaEnabled || typeof grecaptcha === 'undefined') {
@@ -414,14 +386,7 @@
         }
 
         document.getElementById('checkinBtn').addEventListener('click', async function() {
-            recordInteraction();
-
-            if (!canClick()) { 
-                return;
-            }
-
-            if (!analyzeUserBehavior()) { 
-                alert('请稍等片刻后再试');
+            if (!canClick()) {
                 return;
             }
 
@@ -441,18 +406,11 @@
             document.getElementById('loading').style.display = 'block';
 
             try {
-                const timestamp = Math.floor(Date.now() / 1000);
-                const nonce = generateNonce();
-
                 const requestData = {
                     user_id: parseInt(userInfo.user_id),
                     turnstile_token: token,
-                    timestamp: timestamp,
-                    nonce: nonce,
-                    webapp_data: tg.initData || null,
-                    interactions: userBehavior.interactions,
-                    session_duration: Date.now() - userBehavior.startTime,
-                    page_load_time: pageLoadTime
+                    ticket: checkinTicket,
+                    webapp_data: tg.initData || ''
                 };
 
                 if (isRecaptchaEnabled) {
@@ -460,9 +418,8 @@
                     if (recaptchaToken) {
                         requestData.recaptcha_v3_token = recaptchaToken;
                     } else {
-                        
                         showError('人机验证失败，请刷新页面重试');
-                        this.disabled = true; 
+                        this.disabled = true;
                         this.textContent = '请重新打开页面';
                         this.style.cursor = 'default';
                         return;
@@ -514,7 +471,7 @@
                             errorMessage = '请求异常，请重试';
                             break;
                         case 403:
-                            errorMessage = '请求异常，请重试';
+                            errorMessage = data.detail || '请求异常，请重试';
                             break;
                         case 409:
                             errorMessage = '您今天已经签到过了，再签到剁掉你的小鸡鸡🐤';
@@ -530,7 +487,6 @@
                         this.textContent = '今日已签到';
                         this.style.backgroundColor = 'var(--warning-text)';
                         this.style.cursor = 'default';
-
                     } else {
                         this.disabled = true;
                         this.textContent = '请重新打开页面';
@@ -545,13 +501,6 @@
             }
         });
 
-        document.addEventListener('touchstart', recordInteraction);
-        document.addEventListener('touchend', recordInteraction);
-        document.addEventListener('mousemove', recordInteraction);
-        document.addEventListener('click', recordInteraction);
-        document.addEventListener('scroll', recordInteraction);
-        document.addEventListener('keydown', recordInteraction);
-
         document.addEventListener('contextmenu', function(e) {
             e.preventDefault();
         });
@@ -565,42 +514,19 @@
             }
         });
 
-        document.addEventListener('visibilitychange', function() {
-            if (document.hidden) {
-                console.log('页面被隐藏');
-            } else {
-                console.log('页面重新可见');
-                if (turnstileWidgetId !== null) {
-                    turnstile.reset(turnstileWidgetId);
-                }
-            }
-        });
-
         window.onload = function() {
             applyTheme();
             getUserInfo();
 
-            pageLoadTime = Date.now();
-
             if (typeof turnstile !== 'undefined') {
                 onTurnstileLoad();
-            } else {
-                window.onloadTurnstileCallback = onTurnstileLoad;
             }
 
             if (isRecaptchaEnabled && typeof grecaptcha !== 'undefined') {
                 grecaptcha.ready(() => {
                 });
             }
-
-            setTimeout(() => {
-                console.log('页面加载完成');
-            }, 1000);
         };
-
-        window.addEventListener('beforeunload', function() {
-            userBehavior.interactions = 0;
-        });
     </script>
 </body>
 
